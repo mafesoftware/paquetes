@@ -48,11 +48,22 @@ export function rutaWebhook(config: {
     const firmaOk = verificarFirmaWebhook({
       cabeceraFirma: request.headers.get("x-signature"),
       requestId: request.headers.get("x-request-id"),
-      dataId: aviso.dataId,
+      // La firma cubre SOLO el `data.id` de la query, no el id que el aviso
+      // trae en otro lado (ver `verificarFirmaWebhook`).
+      dataId: url.searchParams.get("data.id"),
       secreto: config.secreto,
       permitirSinSecreto: config.permitirSinSecreto,
     });
     if (!firmaOk) {
+      // Sin esto, un 401 en los logs no dice nada: ni qué aviso era ni qué
+      // le faltaba. Nada de esto es secreto (ni la firma ni el cuerpo).
+      console.warn("Webhook de MP: firma inválida", {
+        tipo: aviso.tipo,
+        dataId: aviso.dataId,
+        query: [...url.searchParams.keys()],
+        conFirma: request.headers.has("x-signature"),
+        conRequestId: request.headers.has("x-request-id"),
+      });
       return Response.json({ error: "firma_invalida" }, { status: 401 });
     }
 

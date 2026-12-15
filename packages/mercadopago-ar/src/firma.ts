@@ -6,6 +6,17 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * MP firma con HMAC-SHA256 sobre `id:<dataId>;request-id:<requestId>;ts:<ts>;`
  * y manda el resultado en la cabecera `x-signature` como `ts=...,v1=<hex>`.
  *
+ * **`dataId` es el `data.id` de la QUERY, y nada más.** Si el aviso no lo trae
+ * (los IPN viejos llegan como `?id=<id>&topic=<tipo>`), MP firma el manifiesto
+ * SIN el par `id:`; lo mismo con `request-id:` si no hay cabecera. Así lo
+ * documenta MP y así lo hace su SDK. Armar el id con `?id=` o con el cuerpo
+ * daba una firma distinta de la de MP: los IPN legítimos se rechazaban con 401
+ * y MP los reintentaba durante días.
+ *
+ * Un IPN firmado sin id no ata la firma a un pago concreto. No abre un agujero
+ * porque el aviso nunca se cree: el pago se le vuelve a pedir a la API de MP
+ * con el token de la tienda (ver `procesarNotificacionDePago`).
+ *
  * Sin secreto configurado el default es RECHAZAR. Es deliberado: un webhook sin
  * firma verificable deja que cualquiera POSTee "este pago está aprobado" y se
  * lleve la mercadería. `permitirSinSecreto` existe solo para poder probar en
@@ -22,7 +33,7 @@ export function verificarFirmaWebhook(opciones: {
   if (!opciones.secreto) return opciones.permitirSinSecreto === true;
 
   const { cabeceraFirma, requestId } = opciones;
-  if (!cabeceraFirma || !requestId || !opciones.dataId) return false;
+  if (!cabeceraFirma) return false;
 
   const partes = new Map<string, string>();
   for (const parte of cabeceraFirma.split(",")) {
@@ -35,11 +46,17 @@ export function verificarFirmaWebhook(opciones: {
   if (!ts || !v1) return false;
 
   // MP normaliza a minúsculas los ids que no son puramente numéricos.
-  const dataId = /^[0-9]+$/.test(opciones.dataId)
-    ? opciones.dataId
-    : opciones.dataId.toLowerCase();
+  const dataId = !opciones.dataId
+    ? null
+    : /^[0-9]+$/.test(opciones.dataId)
+      ? opciones.dataId
+      : opciones.dataId.toLowerCase();
 
-  const manifiesto = `id:${dataId};request-id:${requestId};ts:${ts};`;
+  // El par que no viene en el aviso no entra al manifiesto (así firma MP).
+  const manifiesto =
+    (dataId ? `id:${dataId};` : "") +
+    (requestId ? `request-id:${requestId};` : "") +
+    `ts:${ts};`;
   const calculado = createHmac("sha256", opciones.secreto)
     .update(manifiesto)
     .digest("hex");

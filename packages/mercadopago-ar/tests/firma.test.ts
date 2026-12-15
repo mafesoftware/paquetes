@@ -71,7 +71,33 @@ describe("verificarFirmaWebhook", () => {
     }
   });
 
-  it("rechaza si falta la cabecera, el requestId o el dataId", () => {
+  it("sin dataId valida el manifiesto SIN el par id:, como firma MP los IPN", () => {
+    const manifiesto = `request-id:req-1;ts:1704908010;`;
+    const v1 = createHmac("sha256", SECRETO).update(manifiesto).digest("hex");
+    expect(
+      verificarFirmaWebhook({
+        cabeceraFirma: `ts=1704908010,v1=${v1}`,
+        requestId: "req-1",
+        dataId: null,
+        secreto: SECRETO,
+      })
+    ).toBe(true);
+  });
+
+  it("sin requestId valida el manifiesto SIN el par request-id:", () => {
+    const manifiesto = `id:123456;ts:1704908010;`;
+    const v1 = createHmac("sha256", SECRETO).update(manifiesto).digest("hex");
+    expect(
+      verificarFirmaWebhook({
+        cabeceraFirma: `ts=1704908010,v1=${v1}`,
+        requestId: null,
+        dataId: "123456",
+        secreto: SECRETO,
+      })
+    ).toBe(true);
+  });
+
+  it("rechaza si falta la cabecera, o si falta un dato que la firma SI cubria", () => {
     const base = {
       cabeceraFirma: firmar("123456", "req-1") as string | null,
       requestId: "req-1" as string | null,

@@ -11,12 +11,16 @@ import {
 const SECRETO = "secreto";
 const URL_WEBHOOK = "https://bestie.com/api/mercadopago/webhook";
 
+/**
+ * Un aviso Webhook como los manda MP: el id viaja en `?data.id=` y la firma
+ * cubre ese id. (MP también lo repite en el cuerpo, pero la firma no lo mira.)
+ */
 function pedidoFirmado(dataId: string, cuerpo: unknown, requestId = "req-1") {
   const ts = "1704908010";
   const v1 = createHmac("sha256", SECRETO)
     .update(`id:${dataId};request-id:${requestId};ts:${ts};`)
     .digest("hex");
-  return new Request(URL_WEBHOOK, {
+  return new Request(`${URL_WEBHOOK}?data.id=${encodeURIComponent(dataId)}`, {
     method: "POST",
     headers: {
       "x-signature": `ts=${ts},v1=${v1}`,
@@ -27,7 +31,69 @@ function pedidoFirmado(dataId: string, cuerpo: unknown, requestId = "req-1") {
   });
 }
 
+/**
+ * Un aviso IPN (el formato viejo, que MP sigue mandando junto al Webhook):
+ * `?id=<id>&topic=<tipo>`, sin `data.id`. MP lo firma igual, pero como no hay
+ * `data.id` en la query, OMITE el par `id:` del manifiesto.
+ */
+function pedidoIpnFirmado(id: string, topic: string, requestId = "req-ipn") {
+  const ts = "1704908010";
+  const v1 = createHmac("sha256", SECRETO)
+    .update(`request-id:${requestId};ts:${ts};`)
+    .digest("hex");
+  return new Request(`${URL_WEBHOOK}?id=${id}&topic=${topic}`, {
+    method: "POST",
+    headers: { "x-signature": `ts=${ts},v1=${v1}`, "x-request-id": requestId },
+  });
+}
+
 describe("rutaWebhook", () => {
+  it("acepta un aviso IPN firmado (sin data.id) y procesa su pago", async () => {
+    // Se rechazaba con 401: el manifiesto se armaba con el `?id=` y MP lo
+    // firma sin el par `id:`. MP reintentaba el aviso durante días.
+    const recibidos: string[] = [];
+    const handler = rutaWebhook({
+      secreto: SECRETO,
+      alRecibirPago: async (pagoId) => {
+        recibidos.push(pagoId);
+      },
+    });
+    const respuesta = await handler(pedidoIpnFirmado("123", "payment"));
+    expect(respuesta.status).toBe(200);
+    expect(recibidos).toEqual(["123"]);
+  });
+
+  it("un IPN de merchant_order firmado responde 200 sin procesar", async () => {
+    const recibidos: string[] = [];
+    const handler = rutaWebhook({
+      secreto: SECRETO,
+      alRecibirPago: async (pagoId) => {
+        recibidos.push(pagoId);
+      },
+    });
+    const respuesta = await handler(pedidoIpnFirmado("77", "merchant_order"));
+    expect(respuesta.status).toBe(200);
+    expect(recibidos).toEqual([]);
+  });
+
+  it("la firma mira el data.id de la QUERY: cambiarlo invalida el aviso", async () => {
+    const recibidos: string[] = [];
+    const handler = rutaWebhook({
+      secreto: SECRETO,
+      alRecibirPago: async (pagoId) => {
+        recibidos.push(pagoId);
+      },
+    });
+    const firmado = pedidoFirmado("111", { type: "payment", data: { id: "111" } });
+    const adulterado = new Request(
+      firmado.url.replace("data.id=111", "data.id=999"),
+      { method: "POST", headers: firmado.headers, body: await firmado.text() }
+    );
+    const respuesta = await handler(adulterado);
+    expect(respuesta.status).toBe(401);
+    expect(recibidos).toEqual([]);
+  });
+
   it("procesa un pago con firma valida y responde 200", async () => {
     const recibidos: string[] = [];
     const handler = rutaWebhook({

@@ -224,6 +224,14 @@ verificable deja que cualquiera POSTee "este pago está aprobado" y se lleve la
 mercadería. Para probar en local está `permitirSinSecreto: true`, y es la app la
 que decide cuándo prenderlo — el paquete no mira `NODE_ENV`.
 
+**La firma cubre el `data.id` de la query, y si no viene se omite.** MP manda
+cada aviso dos veces: como Webhook (`?data.id=<id>&type=payment`) y como IPN
+(`?id=<id>&topic=payment`, y otro de `merchant_order`). Los dos vienen firmados,
+pero el IPN no tiene `data.id`, así que MP arma el manifiesto sin el par `id:`.
+Tomar el id de `?id=` o del cuerpo hace que la firma no coincida: el IPN
+legítimo se rechaza con 401 y MP lo reintenta durante días. Un 401 deja en el
+log el tipo de aviso y qué traía, para poder distinguir esto de un intento real.
+
 **El webhook responde 500 cuando el fallo fue pasajero.** Es tentador responder
 200 siempre para que MP no te inunde de reintentos, pero el reintento de MP es
 tu red de seguridad: si tu base estuvo caída dos segundos y respondiste 200, ese
