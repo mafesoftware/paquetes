@@ -1,6 +1,6 @@
 {
   "name": "@mafesoftware/mercadopago-ar",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Integracion de Mercado Pago para Argentina: Checkout Pro, OAuth de marketplace y webhooks. Sin dependencias, sin ORM, sin framework.",
   "license": "MIT",
   "type": "module",
