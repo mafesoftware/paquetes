@@ -33,24 +33,22 @@ function pedidoFirmado(dataId: string, cuerpo: unknown, requestId = "req-1") {
 
 /**
  * Un aviso IPN (el formato viejo, que MP sigue mandando junto al Webhook):
- * `?id=<id>&topic=<tipo>`, sin `data.id`. MP lo firma igual, pero como no hay
- * `data.id` en la query, OMITE el par `id:` del manifiesto.
+ * `?id=<id>&topic=<tipo>`, sin `data.id`. Trae `x-signature`, pero MP
+ * documenta que el IPN NO se puede validar con la clave secreta: en
+ * producción ningún manifiesto lo validó (ni con `id:` ni sin él).
  */
-function pedidoIpnFirmado(id: string, topic: string, requestId = "req-ipn") {
-  const ts = "1704908010";
-  const v1 = createHmac("sha256", SECRETO)
-    .update(`request-id:${requestId};ts:${ts};`)
-    .digest("hex");
-  return new Request(`${URL_WEBHOOK}?id=${id}&topic=${topic}`, {
+function pedidoIpn(id: string, topic: string) {
+  return new Request(`${URL_WEBHOOK}?id=${id}&tenant=bestie&topic=${topic}`, {
     method: "POST",
-    headers: { "x-signature": `ts=${ts},v1=${v1}`, "x-request-id": requestId },
+    headers: { "x-signature": "ts=1704908010,v1=deadbeef", "x-request-id": "req-ipn" },
   });
 }
 
 describe("rutaWebhook", () => {
-  it("acepta un aviso IPN firmado (sin data.id) y procesa su pago", async () => {
-    // Se rechazaba con 401: el manifiesto se armaba con el `?id=` y MP lo
-    // firma sin el par `id:`. MP reintentaba el aviso durante días.
+  it("un IPN de pago responde 200 y NO procesa nada", async () => {
+    // Se rechazaba con 401 y MP lo reintentaba durante días. No se procesa
+    // porque no hay forma de saber si lo mandó MP: el mismo evento llega
+    // también como Webhook, que sí trae una firma verificable.
     const recibidos: string[] = [];
     const handler = rutaWebhook({
       secreto: SECRETO,
@@ -58,12 +56,13 @@ describe("rutaWebhook", () => {
         recibidos.push(pagoId);
       },
     });
-    const respuesta = await handler(pedidoIpnFirmado("123", "payment"));
+    const respuesta = await handler(pedidoIpn("190543984155", "payment"));
     expect(respuesta.status).toBe(200);
-    expect(recibidos).toEqual(["123"]);
+    expect(await respuesta.json()).toEqual({ recibido: true, procesado: false });
+    expect(recibidos).toEqual([]);
   });
 
-  it("un IPN de merchant_order firmado responde 200 sin procesar", async () => {
+  it("un IPN de merchant_order responde 200 sin procesar", async () => {
     const recibidos: string[] = [];
     const handler = rutaWebhook({
       secreto: SECRETO,
@@ -71,8 +70,28 @@ describe("rutaWebhook", () => {
         recibidos.push(pagoId);
       },
     });
-    const respuesta = await handler(pedidoIpnFirmado("77", "merchant_order"));
+    const respuesta = await handler(pedidoIpn("46424588155", "merchant_order"));
     expect(respuesta.status).toBe(200);
+    expect(recibidos).toEqual([]);
+  });
+
+  it("un aviso con data.id Y topic sigue pasando por la firma", async () => {
+    // Que `topic` no sirva de llave para saltearse la firma de un Webhook.
+    const recibidos: string[] = [];
+    const handler = rutaWebhook({
+      secreto: SECRETO,
+      alRecibirPago: async (pagoId) => {
+        recibidos.push(pagoId);
+      },
+    });
+    const respuesta = await handler(
+      new Request(`${URL_WEBHOOK}?data.id=111&type=payment&topic=payment`, {
+        method: "POST",
+        headers: { "x-signature": "ts=1704908010,v1=deadbeef", "x-request-id": "r" },
+        body: JSON.stringify({ type: "payment", data: { id: "111" } }),
+      })
+    );
+    expect(respuesta.status).toBe(401);
     expect(recibidos).toEqual([]);
   });
 

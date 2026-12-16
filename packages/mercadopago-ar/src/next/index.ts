@@ -26,6 +26,10 @@ export type CookieAEscribir = {
  * y no vuelve a mandarlo nunca; con 500 lo reintenta. Por eso:
  *
  * - **401** si la firma no valida (y no se procesa nada).
+ * - **200 sin procesar** si es un IPN (`?id=&topic=`, sin `data.id`): MP
+ *   documenta que su `x-signature` no se puede validar con la clave secreta,
+ *   así que no se le cree; el mismo evento llega como Webhook, que sí valida.
+ *   Con 401 MP lo reintentaba durante días.
  * - **200** cuando reintentar no cambiaría nada: el aviso no es de un pago, o
  *   el error es definitivo (credenciales, rechazo de MP).
  * - **500** cuando el problema fue pasajero, para que MP reintente. Un error
@@ -44,6 +48,13 @@ export function rutaWebhook(config: {
     // El cuerpo puede no ser JSON: MP a veces avisa solo por query string.
     const cuerpo = await request.json().catch(() => ({}));
     const aviso = leerNotificacion({ url: request.url, cuerpo });
+
+    // IPN: el formato viejo. Ni se valida ni se procesa (ver arriba). Se mira
+    // la QUERY y no el cuerpo, y exige que falte `data.id`: así `topic` no
+    // sirve para saltearse la firma de un Webhook.
+    if (!url.searchParams.has("data.id") && url.searchParams.has("topic")) {
+      return Response.json({ recibido: true, procesado: false });
+    }
 
     const firmaOk = verificarFirmaWebhook({
       cabeceraFirma: request.headers.get("x-signature"),
