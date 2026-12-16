@@ -45,6 +45,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # Sin esto, checkout deja el GITHUB_TOKEN del bot en la config de
+          # git y le gana al token que changesets/action escribe en .netrc:
+          # la rama del PR de versiones se pushearía a nombre del bot aunque
+          # exista CHANGESETS_TOKEN (ver abajo).
+          persist-credentials: false
 
       - name: Instalar bun
         uses: oven-sh/setup-bun@v2
@@ -94,7 +99,15 @@ jobs:
         with:
           publish: bun run release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # CHANGESETS_TOKEN: token fino de la cuenta mafesoftware, solo para
+          # este repo (Contents y Pull requests en escritura). Con el
+          # GITHUB_TOKEN, GitHub no deja que el PR "Version Packages" dispare
+          # otros workflows: su CI terminaba siempre en rojo con 0 jobs
+          # ("workflow file issue"), desde el 28-sep-2026. Si el secreto
+          # falta o vence se vuelve al GITHUB_TOKEN: publicar sigue andando
+          # y solo reaparece la cruz roja en ese PR. La v1 de la action lee
+          # esta variable antes que su input `github-token`.
+          GITHUB_TOKEN: ${{ secrets.CHANGESETS_TOKEN || secrets.GITHUB_TOKEN }}
           # Variable de config de npm (npm_config_provenance): equivalente a
           # pasarle `--provenance` a cada `npm publish` que dispare
           # `changeset publish` dentro de `bun run release`, sin tener que
